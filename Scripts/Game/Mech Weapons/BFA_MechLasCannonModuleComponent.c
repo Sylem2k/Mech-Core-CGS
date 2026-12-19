@@ -124,11 +124,23 @@ class BFA_MechLasCannonModuleComponent : BFA_MechWeaponModuleComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	override int GetCycleDurationMs() { return GetFireIntervalMs(); }
+	override int GetCycleRemainingMs()
+	{
+		if (!Replication.IsServer()) return super.GetCycleRemainingMs();
+		return Math.Max(0, m_iNextShotTimeMs - GetWorldTimeMs());
+	}
+
 	override protected void OnTriggerDown(IEntity instigator)
 	{
 		m_pCurrentInstigator = instigator;
 
 		int nowMs = GetWorldTimeMs();
+		if (nowMs < m_iNextShotTimeMs)
+		{
+			StartFireLoop();
+			return;
+		}
 		FireOneShot(instigator);
 		m_iNextShotTimeMs = nowMs + GetFireIntervalMs();
 

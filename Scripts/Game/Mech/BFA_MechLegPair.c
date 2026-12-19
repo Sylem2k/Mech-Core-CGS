@@ -19,11 +19,31 @@ class BFA_MechLegPair
 	protected BFA_MechLegComponent m_LeftLegComp;
 	protected BFA_MechLegComponent m_RightLegComp;
 	protected IEntity m_BodyEntity;
+	protected BFA_MechMovementComponent m_HipDrive;
+
+	bool UsesHipGait()
+	{
+		return m_HipDrive && m_HipDrive.UsesIndependentWalkerHip();
+	}
+
+	// Convert between root-local and lower-body-local coordinates.
+	vector RotateHipFrame(vector point, bool inverse = false)
+	{
+		if (!UsesHipGait())
+			return point;
+		float yaw = m_HipDrive.GetIndependentHipYaw() * Math.DEG2RAD;
+		if (inverse)
+			yaw = -yaw;
+		float sn = Math.Sin(yaw);
+		float cs = Math.Cos(yaw);
+		return Vector(point[0] * cs + point[2] * sn, point[1], point[2] * cs - point[0] * sn);
+	}
 	protected bool m_bInitialized;
 
 	// Shared gait state. Both legs read the same measured root motion and phase.
 	protected vector m_vLastRootPos;
 	protected vector m_vMeasuredVelocity;
+	protected vector m_vFilteredHipVelocity;
 	protected bool m_bHasLastRootPos;
 	protected float m_fMeasuredSpeed;
 	protected float m_fSignedForwardSpeed;
@@ -115,12 +135,20 @@ class BFA_MechLegPair
 		}
 		else
 		{
-			m_vMeasuredVelocity = rawVelocity;
+			if (UsesHipGait())
+			{
+				// Physics and animation ticks need not coincide. Smooth stride lead only,
+				// keeping the filter independent of the zeroed idle output.
+				m_vFilteredHipVelocity += (rawVelocity - m_vFilteredHipVelocity) * (dt / (0.09 + dt));
+				m_vMeasuredVelocity = m_vFilteredHipVelocity;
+			}
+			else
+				m_vMeasuredVelocity = rawVelocity;
 		}
 
 		m_fMeasuredSpeed = m_vMeasuredVelocity.Length();
 
-		vector forward = m_BodyEntity.GetTransformAxis(2);
+		vector forward = m_BodyEntity.VectorToParent(RotateHipFrame("0 0 1"));
 		forward[1] = 0;
 		if (forward.LengthSq() > 0.0001)
 			forward.Normalize();
@@ -153,7 +181,10 @@ class BFA_MechLegPair
 			m_fMeasuredSpeed = 0;
 			m_fSignedForwardSpeed = 0;
 		}
-		if (turnSpeed < deadZone)
+		float turnThreshold = deadZone;
+		if (UsesHipGait())
+			turnThreshold = Math.Min(turnThreshold, 0.09);
+		if (turnSpeed < turnThreshold)
 			turnSpeed = 0;
 
 		float gaitSpeed = Math.Max(m_fMeasuredSpeed, turnSpeed);
@@ -162,6 +193,9 @@ class BFA_MechLegPair
 		if (gaitSpeed > 0)
 		{
 			float stride = m_LeftLegComp.StrideAt(gaitSpeed);
+			// Alternating pivot steps every ~30 degrees, even at zero ground speed.
+			if (UsesHipGait() && turnSpeed > m_fMeasuredSpeed)
+				stride = Math.Min(stride, Math.Max(GetHipRadius(), 0.5) * 1.0472);
 			m_fCadence = Math.Clamp(
 				gaitSpeed / Math.Max(stride, 0.01),
 				m_LeftLegComp.GetMinCadence(),
@@ -354,6 +388,7 @@ class BFA_MechLegPair
 		}
 
 		m_BodyEntity = bodyEntity;
+	m_HipDrive = BFA_MechMovementComponent.Cast(bodyEntity.FindComponent(BFA_MechMovementComponent));
 		m_vLastRootPos = bodyEntity.GetOrigin();
 		m_bHasLastRootPos = true;
 		m_iLastMotionUpdateMs = -1;

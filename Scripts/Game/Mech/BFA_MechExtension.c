@@ -270,36 +270,48 @@ class BFA_MechPartHitZone : SCR_HitZone
 
 	//------------------------------------------------------------------------------------------------
 	//! Destroyed = its health is gone (repairs bring it back).
+	bool IsDisabled()
+	{
+		return GetDamageState() == EDamageState.DESTROYED || (m_bKeepRepairableAtCriticalHP && GetHealth() <= 1.0);
+	}
+
 	static bool IsPartDestroyed(IEntity part)
 	{
 		BFA_MechPartHitZone zone = FindOn(part);
-		return zone && zone.GetDamageState() == EDamageState.DESTROYED;
+		return zone && zone.IsDisabled();
 	}
 
 	//------------------------------------------------------------------------------------------------
-	override float ComputeEffectiveDamage(notnull BaseDamageContext damageContext, bool isDOT)
+	override void OnDamage(notnull BaseDamageContext damageContext)
 	{
-		float damage = super.ComputeEffectiveDamage(damageContext, isDOT);
+		super.OnDamage(damageContext);
+		// Damage estimates may run repeatedly. Only forward a committed hit once.
+		if (Replication.IsServer())
+			ForwardPartHit(damageContext, damageContext.damageValue, false);
+	}
+
+	protected void ForwardPartHit(notnull BaseDamageContext damageContext, float damage, bool isDOT)
+	{
 		if (m_bLogHits && Replication.IsServer() && !isDOT)
 			Print(string.Format("[CGS TRACK HIT] %1: type=%2 effective=%3 healthBefore=%4/%5", m_sDisplayName, typename.EnumToString(EDamageType, damageContext.damageType), damage, GetHealth(), GetMaxHealth()));
 		if (damage <= 0 || !Replication.IsServer())
-			return damage;
+			return;
 
 		IEntity part = GetOwner();
 		if (!part || m_fHullShare <= 0)
-			return damage;
+			return;
 
 		IEntity mech = part.GetRootParent();
 		if (!mech || mech == part)
-			return damage;
+			return;
 
 		SCR_DamageManagerComponent hullManager = SCR_DamageManagerComponent.Cast(mech.FindComponent(SCR_DamageManagerComponent));
 		if (!hullManager)
-			return damage;
+			return;
 
 		HitZone hull = hullManager.GetDefaultHitZone();
 		if (!hull)
-			return damage;
+			return;
 
 		vector empty[3];
 		empty[0] = vector.Zero;
@@ -312,10 +324,23 @@ class BFA_MechPartHitZone : SCR_HitZone
 		BFA_MechExtension.s_iPartForwardType = damageContext.damageType;
 		hullManager.HandleDamage(context);
 		BFA_MechExtension.s_iPartForwardType = previousForward;
+	}
 
-		// The part loses its own health too (MaxHealth on this hit zone). At 0 it is destroyed:
-		// LEG = slower mech, WEAPON = that weapon stops. Repairs restore it.
-		// Add-ons may protect it (shield up = the part is not hurt).
+	override float ComputeEffectiveDamage(notnull BaseDamageContext damageContext, bool isDOT)
+	{
+		float damage = super.ComputeEffectiveDamage(damageContext, isDOT);
+		if (damage <= 0 || !Replication.IsServer())
+			return damage;
+
+		// DOT bypasses OnDamage.
+		if (isDOT)
+			ForwardPartHit(damageContext, damage, true);
+		IEntity part = GetOwner();
+		if (!part)
+			return damage;
+		IEntity mech = part.GetRootParent();
+		if (!mech || mech == part)
+			return damage;
 		float finalDamage = BFA_MechExtension.Get().FilterPartDamage(mech, part, damage, damageContext);
 
 		// Track-specific recoverability: never enter the irreversible destroyed

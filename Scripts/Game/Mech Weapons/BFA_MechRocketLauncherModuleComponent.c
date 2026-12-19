@@ -233,6 +233,13 @@ class BFA_MechRocketLauncherModuleComponent : BFA_MechWeaponModuleComponent
 
 	//------------------------------------------------------------------------------------------------
 	// Trigger handling: every pull (held route) or pulse fires one salvo.
+	override int GetCycleDurationMs() { return Math.Max(m_iRefireMs, 50); }
+	override int GetCycleRemainingMs()
+	{
+		if (!Replication.IsServer()) return super.GetCycleRemainingMs();
+		return Math.Max(m_iSalvoRemaining * Math.Max(m_iSalvoIntervalMs, 20), m_iNextTriggerTimeMs - GetWorldTimeMs());
+	}
+
 	override protected void OnTriggerDown(IEntity instigator)
 	{
 		TryStartSalvo(instigator);

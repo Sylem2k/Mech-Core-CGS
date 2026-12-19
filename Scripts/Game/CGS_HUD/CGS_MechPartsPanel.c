@@ -372,7 +372,8 @@ class CGS_MechPartsPanel
 			float health = 1;
 			if (zone.GetMaxHealth() > 0)
 				health = Math.Clamp(zone.GetHealth() / zone.GetMaxHealth(), 0, 1);
-			bool dead = zone.GetDamageState() == EDamageState.DESTROYED;
+			bool dead = zone.IsDisabled();
+			if (dead) health = 0;
 
 			// Several parts in one piece: the worst one shows.
 			if (!m_aHas[section] || health < m_aHealth[section])

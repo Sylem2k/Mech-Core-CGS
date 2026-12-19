@@ -70,6 +70,76 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 	protected bool m_bLoggedControllerTurn;
 
 	protected float m_fLocalForward;
+	protected float m_fWalkerThrottle;
+	// Preserve keyboard presses that begin and end between drive polls.
+	protected bool m_bTapForward;
+	protected void RW_PressForward() { m_bTapForward = true; }
+	protected bool m_bTapReverse;
+	protected void RW_PressReverse() { m_bTapReverse = true; }
+	protected bool m_bTapRight;
+	protected void RW_PressRight() { m_bTapRight = true; }
+	protected bool m_bTapLeft;
+	protected void RW_PressLeft() { m_bTapLeft = true; }
+	protected void RW_ClearTaps()
+	{
+		m_bTapForward = false;
+		m_bTapReverse = false;
+		m_bTapRight = false;
+		m_bTapLeft = false;
+	}
+	protected int m_iWalkerPoll;
+	protected bool m_bWalkerBrake;
+
+	float GetWalkerThrottle()
+	{
+		return m_fWalkerThrottle;
+	}
+
+	protected void ResetWalkerThrottle()
+	{
+		RW_ClearTaps();
+		m_iWalkerPoll = 0;
+		m_fWalkerThrottle = 0;
+		m_bWalkerBrake = false;
+	}
+
+	// Send the ramped drive through the usual prediction and driver RPC path.
+	protected float PollWalkerDrive(float up, float down)
+	{
+		if (m_MovementComp.CGS_IsEngineDriveLocked())
+		{
+			ResetWalkerThrottle();
+			return 0;
+		}
+		int now = System.GetTickCount();
+		float dt = Math.Clamp((now - m_iWalkerPoll) * 0.001, 0, 0.1);
+		if (!m_iWalkerPoll)
+			dt = 0;
+		m_iWalkerPoll = now;
+		return StepWalkerDrive(up, down, dt);
+	}
+
+	protected float StepWalkerDrive(float up, float down, float dt)
+	{
+		float axis = Math.Clamp(up - down, -1, 1);
+		if (Math.AbsFloat(up) <= 0.12 && down <= 0.12)
+			m_bWalkerBrake = false;
+		else if ((up > 0.12 && down > 0.12) || axis * m_fWalkerThrottle < 0 || axis * m_fLocalForward < 0)
+			m_bWalkerBrake = true;
+
+		if (m_bWalkerBrake)
+			m_fWalkerThrottle = 0;
+		else if (Math.AbsFloat(axis) > 0.12)
+			m_fWalkerThrottle = Math.Clamp(m_fWalkerThrottle + axis * dt * 0.65, -0.5, 1);
+
+		// Ease into motion, then taper the final approach to the requested drive.
+		float gap = Math.AbsFloat(m_fWalkerThrottle - m_fLocalForward);
+		float rate = Math.Min(0.27, 0.14 + Math.AbsFloat(m_fLocalForward) * 1.25);
+		if (m_fWalkerThrottle == 0)
+			rate = 0.62;
+		float step = dt * Math.Min(rate, 0.065 + gap * 3.0);
+		return m_fLocalForward + Math.Clamp(m_fWalkerThrottle - m_fLocalForward, -step, step);
+	}
 	protected float m_fLocalStrafe;
 	// Legacy CharacterRight input when A/D is used for independent hip yaw.
 	protected float m_fLocalHipTurn;
@@ -126,17 +196,32 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 	//! Keyboard and controller share the same actions (see Configs/System/chimeraInputCommon.conf).
 	protected void MechControlsTick(InputManager input)
 	{
-		float forward = input.GetActionValue("MechMove") - input.GetActionValue("MechMoveBack");
+		bool hipDrive = m_MovementComp != null && m_MovementComp.UsesIndependentWalkerHip();
+		float up = input.GetActionValue("MechMove");
+		float down = input.GetActionValue("MechMoveBack");
+		float right = input.GetActionValue("MechStrafe");
+		float left = input.GetActionValue("MechStrafeLeft");
+		if (hipDrive && input.GetLastUsedInputDevice() != EInputDeviceType.GAMEPAD)
+		{
+			if (m_bTapForward && up == 0) up = 1;
+			if (m_bTapReverse && down == 0) down = 1;
+			if (m_bTapRight && right == 0) right = 1;
+			if (m_bTapLeft && left == 0) left = 1;
+		}
+		RW_ClearTaps();
+		float forward = up - down;
 
 		if (!m_bMechInputLogged && (Math.AbsFloat(forward) > 0.05 || input.GetActionValue("MechTurn") + input.GetActionValue("MechTurnLeft") > 0.05))
 		{
 			m_bMechInputLogged = true;
 			Print("[BFA INPUT] Mech controls working (MechMove / MechTurn received).");
 		}
+		if (m_MovementComp && m_MovementComp.UsesIndependentWalkerHip())
+			forward = PollWalkerDrive(up, down);
 		OnMoveForward(Math.Clamp(forward, -1.0, 1.0));
 
-		float strafe = Math.Clamp(input.GetActionValue("MechStrafe") - input.GetActionValue("MechStrafeLeft"), -1.0, 1.0);
-		bool hipDrive = m_MovementComp && m_MovementComp.UsesIndependentWalkerHip();
+		float strafe = Math.Clamp(right - left, -1.0, 1.0);
+		// Hip drive is resolved before reading the controls.
 		// Only the opted-in hip-drive walker translates the old A/D strafe
 		// actions into yaw. Do not forward them as lateral drive or RPC input.
 		float hipTurn = 0;
@@ -993,6 +1078,7 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 		m_bLoggedTurnInput = false;
 		m_bLoggedControllerTurn = false;
 
+		ResetWalkerThrottle();
 		m_fLocalForward = 0;
 		m_fLocalStrafe = 0;
 		m_fLocalHipTurn = 0;
@@ -1027,6 +1113,10 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 		if (input && m_bUseMechControls)
 		{
 			m_fMechLastFire = -1;
+			input.AddActionListener("MechMove", EActionTrigger.DOWN, RW_PressForward);
+			input.AddActionListener("MechMoveBack", EActionTrigger.DOWN, RW_PressReverse);
+			input.AddActionListener("MechStrafe", EActionTrigger.DOWN, RW_PressRight);
+			input.AddActionListener("MechStrafeLeft", EActionTrigger.DOWN, RW_PressLeft);
 			input.AddActionListener("MechNextGroup", EActionTrigger.DOWN, OnCycleWeaponInput);
 			input.AddActionListener("MechSelectGroup1", EActionTrigger.DOWN, OnSelectMechGroup1);
 			input.AddActionListener("MechSelectGroup2", EActionTrigger.DOWN, OnSelectMechGroup2);
@@ -1171,6 +1261,10 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 
 		if (input)
 		{
+			input.RemoveActionListener("MechMove", EActionTrigger.DOWN, RW_PressForward);
+			input.RemoveActionListener("MechMoveBack", EActionTrigger.DOWN, RW_PressReverse);
+			input.RemoveActionListener("MechStrafe", EActionTrigger.DOWN, RW_PressRight);
+			input.RemoveActionListener("MechStrafeLeft", EActionTrigger.DOWN, RW_PressLeft);
 			input.RemoveActionListener("MechNextGroup", EActionTrigger.DOWN, OnCycleWeaponInput);
 			input.RemoveActionListener("MechSelectGroup1", EActionTrigger.DOWN, OnSelectMechGroup1);
 			input.RemoveActionListener("MechSelectGroup2", EActionTrigger.DOWN, OnSelectMechGroup2);
@@ -1311,6 +1405,7 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 
 		m_iHeldPrimaryWeaponGroup = 0;
 
+		ResetWalkerThrottle();
 		m_fLocalForward = 0;
 		m_fLocalStrafe = 0;
 		m_fLocalHipTurn = 0;

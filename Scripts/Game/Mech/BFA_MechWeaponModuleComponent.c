@@ -288,6 +288,9 @@ class BFA_MechWeaponModuleComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	//! Server: how many shots this weapon has fired (counts up forever). Chain fire watches it to
 	//! know when a weapon has taken its turn.
+	int GetCycleDurationMs() { return GetShotIntervalMs(); }
+	int GetCycleRemainingMs() { return Math.Max(0, m_iNextShotReadyMs - GetModuleTimeMs()); }
+
 	int GetShotsFired()
 	{
 		return m_iShotsFired;
@@ -457,6 +460,9 @@ class BFA_MechWeaponModuleComponent : ScriptComponent
 	//! Called by the router on every machine that shows effects, once per shot.
 	void ClientOnShot(vector start, vector end)
 	{
+		if (!Replication.IsServer())
+			m_iNextShotReadyMs = GetModuleTimeMs() + GetCycleDurationMs();
+
 		// Mirror the ammo count on clients (the server already consumed it).
 		if (!Replication.IsServer() && m_iMagazineSize > 0 && m_iRoundsInMagazine > 0)
 			m_iRoundsInMagazine--;
