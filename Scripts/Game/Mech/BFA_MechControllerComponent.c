@@ -957,6 +957,18 @@ class BFA_MechControllerComponent : VehicleControllerComponent
 		if (!m_bLocalPilot)
 			return;
 
+		// Possession can change without the old character exiting its seat.
+		PlayerController localController = GetGame().GetPlayerController();
+		if (localController)
+		{
+			IEntity current = localController.GetControlledEntity();
+			if (current && current != m_pLocalPilotEntity && current != GetOwner() && current.GetRootParent() != GetOwner())
+			{
+				StopLocalInput(GetOwner());
+				return;
+			}
+		}
+
 		CGS_RefreshPilotExteriorMask();
 
 		InputManager input =

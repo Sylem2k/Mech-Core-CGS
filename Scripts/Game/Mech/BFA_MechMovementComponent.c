@@ -783,9 +783,19 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		return m_iLocomotionMode == 0 && m_bWalkerHipDrive;
 	}
 
+	protected bool CanPredictPilotMotion()
+	{
+		// A proxy receives driver input locally but cannot integrate velocity.
+		// Keep its pose and heading on the same server stream as observers.
+		if (!HasLocalPilot() || !IsPhysicsOwner())
+			return false;
+		Physics body = GetOwner().GetPhysics();
+		return body && body.IsDynamic();
+	}
+
 	float GetIndependentHipYaw()
 	{
-		if (!Replication.IsServer() && HasLocalPilot())
+		if (!Replication.IsServer() && CanPredictPilotMotion())
 			return m_fWalkerHipYawLocal;
 		return m_fWalkerHipYawNet;
 	}
@@ -2112,7 +2122,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 			m_aSnapRot.RemoveOrdered(0);
 		}
 
-		if (HasLocalPilot())
+		if (CanPredictPilotMotion())
 			ReconcileDriver(pos, rot, ackSeq);
 	}
 
@@ -2527,7 +2537,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		// V23 therefore makes the SERVER root authoritative and keeps local-driver prediction
 		// only for responsiveness. Observers follow buffered server RPC snapshots (#5/#6).
 		bool isServer = Replication.IsServer();
-		bool localPrediction = !isServer && HasLocalPilot();
+		bool localPrediction = !isServer && CanPredictPilotMotion();
 
 		if (!isServer && !localPrediction)
 		{
@@ -2741,7 +2751,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		if (Replication.IsServer() || System.IsConsoleApp())
 			return;
 
-		if (HasLocalPilot())
+		if (CanPredictPilotMotion())
 		{
 			m_fLastRemoteTickTime = -1;
 			return;
@@ -2783,7 +2793,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 	override void EOnFrame(IEntity owner, float timeSlice)
 	{
 		// Server simulation and the local driver's prediction need true render/physics frames.
-		if (Replication.IsServer() || HasLocalPilot())
+		if (Replication.IsServer() || CanPredictPilotMotion())
 		{
 			OnUpdate(timeSlice);
 			return;
