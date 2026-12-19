@@ -188,6 +188,9 @@ class BFA_MechLegPair
 			turnSpeed = 0;
 
 		float gaitSpeed = Math.Max(m_fMeasuredSpeed, turnSpeed);
+		// In a rolling turn the outer hip travels faster than the centre.
+		if (UsesHipGait() && m_LeftLegComp.m_bReverseKneeSweep)
+			gaitSpeed = m_fMeasuredSpeed + turnSpeed;
 		m_fGaitSpeed = gaitSpeed;
 
 		if (gaitSpeed > 0)

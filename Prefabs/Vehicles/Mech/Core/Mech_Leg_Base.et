@@ -36,6 +36,66 @@ GenericEntity {
      m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
      m_sSoundEventName "SOUND_MECH_STEP"
     }
+    SCR_AudioSourceConfiguration "{35B77AF0672A3F0C}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_0"
+    }
+    SCR_AudioSourceConfiguration "{D023CF6302131912}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_1"
+    }
+    SCR_AudioSourceConfiguration "{27FF741779D8950E}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_2"
+    }
+    SCR_AudioSourceConfiguration "{508E3C74D8553C38}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_3"
+    }
+    SCR_AudioSourceConfiguration "{04625BF85D77E43F}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_4"
+    }
+    SCR_AudioSourceConfiguration "{3A83679F04DEC895}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_5"
+    }
+    SCR_AudioSourceConfiguration "{727953AA20DF877D}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_STEP_6"
+    }
+    SCR_AudioSourceConfiguration "{6DB726F997589EF1}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_WET_0"
+    }
+    SCR_AudioSourceConfiguration "{35983CAEDDE41228}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_WET_1"
+    }
+    SCR_AudioSourceConfiguration "{2467BB45449E8234}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_WET_2"
+    }
+    SCR_AudioSourceConfiguration "{5B009F65C1907878}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_WET_3"
+    }
+    SCR_AudioSourceConfiguration "{4AE456BF67BC7EEC}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_SERVO_0"
+    }
+    SCR_AudioSourceConfiguration "{0F7473C36A7FB1BE}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_SERVO_1"
+    }
+    SCR_AudioSourceConfiguration "{E8B679FFBC9D598D}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_SERVO_2"
+    }
+    SCR_AudioSourceConfiguration "{37C70103928D2691}" {
+     m_sSoundProject "{8B7D7D9A72F30BAD}Sounds/SampleMech.acp"
+     m_sSoundEventName "SOUND_MECH_SERVO_3"
+    }
    }
   }
   AnimationControllerComponent "{DEF777A564EBAE35}" {

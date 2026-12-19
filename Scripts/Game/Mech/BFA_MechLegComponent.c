@@ -8,6 +8,9 @@ class BFA_MechLegComponent : ScriptComponent
 	[Attribute("1", UIWidgets.EditBox, "Height added to the middle of a swing")]
 	float m_fStepHeight;
 
+	[Attribute("false", UIWidgets.CheckBox, "Fold the rear knee early and sweep the foot low under the moving hip.", category: "Leg Rig")]
+	bool m_bReverseKneeSweep;
+
 	[Attribute("3", UIWidgets.EditBox, "Total height the leg can trace for obstacles")]
 	float m_fObstacleStepHeight;
 
@@ -93,6 +96,60 @@ class BFA_MechLegComponent : ScriptComponent
 	protected AnimationControllerComponent m_AnimController;
 	protected vector m_vIKTargetVars;
 	protected BFA_MechLegPair m_Pair;
+
+	// Cosmetic only. A shared last index prevents consecutive left/right repeats.
+	protected static int s_iLastDry = -1;
+	protected static int s_iLastWet = -1;
+	protected static int s_iLastServo = -1;
+	protected int NextContactTake(int count, int last)
+	{
+		if (last < 0)
+			return Math.RandomInt(0, count);
+		return (last + Math.RandomInt(1, count)) % count;
+	}
+
+	protected void PlayLegContact(string eventName, bool lift)
+	{
+		IEntity legOwner = GetOwner();
+		if (!legOwner || eventName.IsEmpty() || System.IsConsoleApp())
+			return;
+		SCR_SoundDataComponent data = SCR_SoundDataComponent.Cast(legOwner.FindComponent(SCR_SoundDataComponent));
+		string take = eventName;
+		if (data && lift && eventName == "SOUND_MECH_SERVO")
+		{
+			s_iLastServo = NextContactTake(4, s_iLastServo);
+			take = string.Format("SOUND_MECH_SERVO_%1", s_iLastServo);
+		}
+		else if (data && !lift && eventName == "SOUND_MECH_STEP")
+		{
+			vector surface, extent;
+			vector waterMatrix[4];
+			EWaterSurfaceType waterType;
+			bool wet = ChimeraWorldUtils.TryGetWaterSurface(legOwner.GetWorld(), m_vPlantedFoot, surface, waterType, waterMatrix, extent);
+			if (wet && surface[1] > m_vPlantedFoot[1] + 0.025)
+			{
+				s_iLastWet = NextContactTake(4, s_iLastWet);
+				take = string.Format("SOUND_MECH_WET_%1", s_iLastWet);
+			}
+			else
+			{
+				s_iLastDry = NextContactTake(7, s_iLastDry);
+				take = string.Format("SOUND_MECH_STEP_%1", s_iLastDry);
+			}
+		}
+		if (take == eventName || !data.GetAudioSourceConfiguration(take))
+		{
+			SCR_SoundManagerModule.CreateAndPlayAudioSource(legOwner, eventName);
+			return;
+		}
+
+		// The planted foot is a world-space contact. Do not attach its tail to the moving hip.
+		vector contactTransform[4];
+		legOwner.GetWorldTransform(contactTransform);
+		if (!lift)
+			contactTransform[3] = m_vPlantedFoot;
+		AudioSystem.PlayEvent("{8B7D7D9A72F30BAD}Sounds/SampleMech.acp", take, contactTransform);
+	}
 	protected IEntity m_BodyEntity;
 	protected bool m_bIsLeftLeg;
 	protected bool m_bLegInitialized;
@@ -272,12 +329,54 @@ class BFA_MechLegComponent : ScriptComponent
 		if (!m_AnimController)
 			return;
 
+		// A planted foot stays in world space while the hips turn. Limit the
+		// animation target in the rotating hip frame, including during stance.
+		if (m_Pair && m_Pair.UsesHipGait() && m_BodyEntity)
+		{
+			vector home = GetFootHome();
+			vector delta = m_Pair.RotateHipFrame(m_BodyEntity.VectorToLocal(m_vCurrentIK - home), true);
+			float reach = Math.Max(0.1, Math.Min(m_fMaxFootLead, m_fStrideMax * 0.40));
+			float side = Math.Max(0.1, m_fMaxSideLead);
+			float normSq = delta[0] * delta[0] / (side * side) + delta[2] * delta[2] / (reach * reach);
+			if (normSq > 1.0)
+			{
+				float ratio = 1.0 / Math.Sqrt(normSq);
+				delta[0] = delta[0] * ratio;
+				delta[2] = delta[2] * ratio;
+				m_vCurrentIK = home + m_BodyEntity.VectorToParent(m_Pair.RotateHipFrame(delta));
+			}
+		}
+
 		vector localIKTargetPos = GetOwner().CoordToLocal(m_vCurrentIK);
 
 		// Optional per-leg visual sole trim. V30 calibrates the Sentinel stance at the body-height
 		// controller instead; this remains available only for models whose IK marker is
 		// intentionally offset from the visible sole.
 		localIKTargetPos[1] = localIKTargetPos[1] - Math.Max(m_fFootSoleDrop, 0.0);
+
+		// This graph translates the bind-pose ankle. Its rear offset and
+		// a long trailing step can put the target across the thigh axis,
+		// reversing the solver's bend. Bias the sweep forward and round
+		// off the rear limit in leg space before the chain can invert.
+		if (m_bReverseKneeSweep && m_Pair && m_Pair.UsesHipGait())
+		{
+			float sweepZ = localIKTargetPos[2] + 0.334;
+			// In straight travel the stance moves back one stride per cycle.
+			// Add the returning foot's progress only during swing. This keeps
+			// the two halves continuous even if the first swing tick is late.
+			float blend = Math.Clamp((Math.AbsFloat(m_fSweepStride) - 0.1) / 0.8, 0.0, 1.0);
+			blend *= 1.0 - Math.Clamp(Math.AbsFloat(m_Pair.GetYawRate()) / 0.45, 0.0, 1.0);
+			if (blend > 0.0)
+			{
+				float phase = m_Pair.GetLegPhase(m_bIsLeftLeg);
+				float swing = GetSwingFraction();
+				float progress = SweepProgress(Math.Clamp(phase / swing, 0.0, 1.0));
+				float offset = (progress - phase - 0.5 * (1.0 - swing)) * m_fSweepStride;
+				sweepZ += (offset + 0.42 - sweepZ) * blend;
+			}
+			float excess = Math.Max(0.0, -0.22 - sweepZ);
+			localIKTargetPos[2] = sweepZ + excess * excess / (0.14 + excess);
+		}
 
 		m_AnimController.SetFloatVariable(m_vIKTargetVars[0], localIKTargetPos[0]);
 		m_AnimController.SetFloatVariable(m_vIKTargetVars[1], localIKTargetPos[1]);
@@ -339,6 +438,39 @@ class BFA_MechLegComponent : ScriptComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// Aim for the same hip lane at mid-stance. Integrating the turn arc
+	// lets the inside foot take a short step without kicking sideways.
+	protected vector PredictSweepPlant(vector home, float cadence, float swing)
+	{
+		float phase = Math.Min(m_Pair.GetLegPhase(m_bIsLeftLeg), swing);
+		float t = Math.Min((0.5 + 0.5 * swing - phase) / cadence, 1.25);
+		float yaw = m_Pair.GetYawRate();
+		float angle = yaw * t;
+		float sn = Math.Sin(angle);
+		float cs = Math.Cos(angle);
+		vector forward = m_BodyEntity.VectorToParent(m_Pair.RotateHipFrame("0 0 1"));
+		forward[1] = 0;
+		forward.Normalize();
+		vector right = Vector(forward[2], 0, -forward[0]);
+		vector arm = home - m_BodyEntity.GetOrigin();
+		float x = vector.Dot(arm, right);
+		float z = vector.Dot(arm, forward);
+		float dist = m_Pair.GetSignedForwardSpeed() * t;
+		float dx = x * (cs - 1.0) + z * sn;
+		float dz = z * (cs - 1.0) - x * sn;
+		if (Math.AbsFloat(angle) > 0.001)
+		{
+			dx += dist * (1.0 - cs) / angle;
+			dz += dist * sn / angle;
+		}
+		else
+			dz += dist;
+
+		float bias = 0.09;
+		vector goal = home + right * (dx + bias * sn) + forward * (dz + bias * cs);
+		return TraceGroundFromPos(goal);
+	}
+
 	protected vector BuildSwingTarget()
 	{
 		vector neutral = GetFootHome();
@@ -353,6 +485,8 @@ class BFA_MechLegComponent : ScriptComponent
 		float stanceTime = (1.0 - swingFraction) / cadence;
 		float tau = Math.Clamp(swingTime + stanceTime * 0.5, 0.05, 1.5);
 
+		if (m_bReverseKneeSweep && m_Pair.UsesHipGait() && m_BodyEntity)
+			return PredictSweepPlant(neutral, cadence, swingFraction);
 		vector lead = m_Pair.GetMeasuredVelocity() * tau;
 		lead[1] = 0;
 
@@ -413,10 +547,28 @@ class BFA_MechLegComponent : ScriptComponent
 		m_vCurrentIK = m_vSwingFrom;
 
 		if (!m_sServoSoundEvent.IsEmpty())
-			SCR_SoundManagerModule.CreateAndPlayAudioSource(GetOwner(), m_sServoSoundEvent);
+			PlayLegContact(m_sServoSoundEvent, true);
 	}
 
 	//------------------------------------------------------------------------------------------------
+	protected float SweepProgress(float s)
+	{
+		float ramp = 0.17;
+		float eased;
+		float rest = 1.0 - s;
+		if (s < ramp)
+			eased = s * s / (2.0 * ramp);
+		else if (rest < ramp)
+			eased = 1.0 - ramp - rest * rest / (2.0 * ramp);
+		else
+			eased = s - 0.5 * ramp;
+		eased = eased / (1.0 - ramp);
+		return eased;
+	}
+
+
+	protected float m_fSweepStride;
+
 	protected void UpdateSwing(float legPhase)
 	{
 		float swingFraction = Math.Clamp(m_fSwingFraction, 0.2, 0.49);
@@ -427,6 +579,21 @@ class BFA_MechLegComponent : ScriptComponent
 		if (m_Pair.UsesHipGait())
 			liftPhase = eased;
 		float arc = 4.0 * liftPhase * (1.0 - liftPhase) * m_fStepHeight * Math.Clamp(1.0 - 0.65 * m_fLimp, 0.15, 1.0);
+
+		if (m_bReverseKneeSweep && m_Pair.UsesHipGait())
+		{
+			// Short acceleration ramps leave a constant-speed carry between
+			// them. Both endpoints have zero ground-relative velocity.
+			eased = SweepProgress(s);
+			// Re-evaluate only the airborne foot as steering changes.
+			if (m_BodyEntity)
+				m_vSwingTarget = PredictSweepPlant(GetFootHome(), Math.Max(m_Pair.GetCadence(), 0.01), swingFraction);
+
+			// Retract vertically before passing the hip. Keep the sole
+			// clear through mid-swing, then extend down into the plant.
+			float fold = Math.Clamp(Math.Min(s / 0.34, (1.0 - s) / 0.46), 0.0, 1.0);
+			arc = fold * fold * (3.0 - 2.0 * fold) * m_fStepHeight * Math.Clamp(1.0 - 0.65 * m_fLimp, 0.15, 1.0);
+		}
 
 		m_vCurrentIK = vector.Lerp(m_vSwingFrom, m_vSwingTarget, eased);
 		m_vCurrentIK[1] = m_vCurrentIK[1] + arc;
@@ -444,7 +611,7 @@ class BFA_MechLegComponent : ScriptComponent
 		m_vCurrentIK = m_vPlantedFoot;
 
 		if (!m_sStepSoundEvent.IsEmpty())
-			SCR_SoundManagerModule.CreateAndPlayAudioSource(GetOwner(), m_sStepSoundEvent);
+			PlayLegContact(m_sStepSoundEvent, false);
 
 		if (m_fStepCameraShake > 0)
 			SCR_CameraShakeManagerComponent.AddCameraShake(m_fStepCameraShake, 0);
@@ -478,6 +645,14 @@ class BFA_MechLegComponent : ScriptComponent
 			m_vCurrentIK = m_vPlantedFoot;
 		}
 
+		if (m_bReverseKneeSweep && m_Pair.UsesHipGait())
+		{
+			float span = 0;
+			if (moving)
+				span = m_Pair.GetSignedForwardSpeed() / Math.Max(m_Pair.GetCadence(), 0.01);
+			span = Math.Clamp(span, -2.8, 2.8) * (1.0 - 0.55 * m_fLimp);
+			m_fSweepStride += (span - m_fSweepStride) * timeSlice / (timeSlice + 0.09);
+		}
 		m_bWasSwinging = swinging;
 		ApplyIKToAnimation();
 

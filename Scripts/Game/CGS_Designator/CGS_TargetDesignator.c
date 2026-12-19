@@ -111,12 +111,23 @@ class CGS_TargetDesignator : BFA_MechWeaponModuleComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	static const int EVENT_DESIGNATOR_ON = 71;
+	override void ClientOnModuleEvent(int eventType, int value = 0)
+	{
+		super.ClientOnModuleEvent(eventType, value);
+		BFA_MechWeaponFX soundFX = GetFX();
+		if (eventType == EVENT_DESIGNATOR_ON && soundFX)
+			PlayModuleSound(soundFX.m_sFireSoundEvent);
+	}
+
 	protected void StartLaser()
 	{
 		if (!Replication.IsServer() || m_bLaserRunning || !GetGame() || !GetGame().GetCallqueue())
 			return;
 		m_bLaserRunning = true;
 		LaserTick();
+		if (m_bLaserRunning && GetFX())
+			BroadcastModuleEvent(EVENT_DESIGNATOR_ON);
 		GetGame().GetCallqueue().CallLater(LaserTick, Math.Max(m_iUpdateMs, 30), true);
 	}
 

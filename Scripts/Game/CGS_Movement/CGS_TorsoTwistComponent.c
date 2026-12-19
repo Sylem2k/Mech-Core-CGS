@@ -64,6 +64,9 @@ class CGS_TorsoTwistComponent : ScriptComponent
 	protected static int s_iHeartbeatMs;
 
 	protected float m_fTwist;          // current twist, degrees (+ = right)
+	protected float m_fHoverPitch;
+	protected bool m_bFlightMode;
+	protected float m_fAppliedPitch;
 	protected float m_fApplied = 0;    // twist last written to the parts
 	protected float m_fLastTime;
 	protected float m_fNextDebug;
@@ -190,6 +193,28 @@ class CGS_TorsoTwistComponent : ScriptComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// Tilt the upper assembly only. Flight altitude and the lift deck stay in chassis space.
+	protected float HoverSightPitch(IEntity owner)
+	{
+		BFA_MechMovementComponent movement = BFA_MechMovementComponent.Cast(owner.FindComponent(BFA_MechMovementComponent));
+		m_bFlightMode = movement && movement.GetLocomotionMode() == 2;
+		if (!m_bFlightMode) return 0;
+		if (BFA_MechExtension.IsMechDestroyed(owner)) return m_fHoverPitch;
+		BFA_MechCoreComponent crew = BFA_MechCoreComponent.Cast(owner.FindComponent(BFA_MechCoreComponent));
+		BFA_MechAimComponent aim = BFA_MechAimComponent.Cast(owner.FindComponent(BFA_MechAimComponent));
+		if (!crew || !crew.GetStationOccupant(m_sAimStation) || !aim) return 0;
+		vector sight = aim.GetAimLocalPointForStation(m_sAimStation) - m_vEffectivePivot;
+		if (sight.LengthSq() < 1) return 0;
+		sight.Normalize();
+		if (Math.AbsFloat(sight[1]) > 0.9999) sight[2] = 0.015;
+		vector sightMat[4];
+		Math3D.DirectionAndUpMatrix(sight, vector.Up, sightMat);
+		vector angles = Math3D.MatrixToAngles(sightMat);
+		float pitch = angles[1];
+		if (pitch > 180) pitch -= 360;
+		return Math.Clamp(pitch, -24, 24);
+	}
+
 	protected void Tick()
 	{
 		IEntity owner = GetOwner();
@@ -199,16 +224,22 @@ class CGS_TorsoTwistComponent : ScriptComponent
 		float dt = Math.Clamp(now - m_fLastTime, 0, 0.1);
 		m_fLastTime = now;
 
+		float desiredPitch = HoverSightPitch(owner);
 		float wanted = WantedTwist(owner);
+		float change = desiredPitch - m_fHoverPitch;
+		if (Math.AbsFloat(change) < 0.03) m_fHoverPitch = desiredPitch;
+		else m_fHoverPitch += Math.Clamp(change * (dt / (0.095 + dt)), -75 * dt, 75 * dt);
 
 		if (Math.AbsFloat(wanted - m_fTwist) > 0.01)
 		{
 			float step = Math.Max(m_fTwistSpeed, 1) * dt;
+			if (m_bFlightMode)
+				step = Math.Min(Math.Max(m_fTwistSpeed, 90) * dt, Math.AbsFloat(wanted - m_fTwist) * dt / (0.065 + dt));
 			m_fTwist = m_fTwist + Math.Clamp(wanted - m_fTwist, -step, step);
 		}
 
 		// Untwisted: (re)read the rest poses, so loadout swaps and late binds are picked up.
-		if (Math.AbsFloat(m_fTwist) < 0.01 && Math.AbsFloat(m_fApplied) < 0.01)
+		if (Math.AbsFloat(m_fTwist) < 0.01 && Math.AbsFloat(m_fApplied) < 0.01 && Math.AbsFloat(m_fHoverPitch) < 0.01 && Math.AbsFloat(m_fAppliedPitch) < 0.01)
 		{
 			m_fTwist = 0;
 			if (now >= m_fNextCapture)
@@ -236,7 +267,7 @@ class CGS_TorsoTwistComponent : ScriptComponent
 
 		// Re-apply now and then even when still: a loadout swap re-binds the arms to their
 		// untwisted pose.
-		if (!newWeapons && !newMounts && Math.AbsFloat(m_fTwist - m_fApplied) < 0.02 && now < m_fNextRefresh)
+		if (!newWeapons && !newMounts && Math.AbsFloat(m_fTwist - m_fApplied) < 0.02 && Math.AbsFloat(m_fHoverPitch - m_fAppliedPitch) < 0.01 && now < m_fNextRefresh)
 		{
 			ApplyRootWeaponAims(owner, m_fTwist);
 			return;
@@ -246,6 +277,7 @@ class CGS_TorsoTwistComponent : ScriptComponent
 
 		Apply(owner, m_fTwist);
 		m_fApplied = m_fTwist;
+		m_fAppliedPitch = m_fHoverPitch;
 		ApplyRootWeaponAims(owner, m_fTwist, true);
 
 		if (m_bDebug && now >= m_fNextDebug)
@@ -403,6 +435,12 @@ class CGS_TorsoTwistComponent : ScriptComponent
 		// torso reversal. Hold the already reached side of the waist while
 		// the sight remains behind it. Only cross sides via the front arc.
 		float limit = Math.Max(m_fMaxTwist, 0);
+		float tolerance = Math.Max(m_fDeadzone, 0);
+		if (m_bFlightMode && limit > 0)
+		{
+			limit = Math.Max(limit, 70);
+			tolerance = Math.Min(tolerance, 0.25);
+		}
 		if (limit > 0 && limit < 180 && Math.AbsFloat(yaw) > limit
 			&& Math.AbsFloat(m_fTwist) > limit * 0.5)
 		{
@@ -412,7 +450,7 @@ class CGS_TorsoTwistComponent : ScriptComponent
 				yaw = -limit;
 		}
 		yaw = Math.Clamp(yaw, -limit, limit);
-		if (Math.AbsFloat(yaw - m_fTwist) < Math.Max(m_fDeadzone, 0))
+		if (Math.AbsFloat(yaw - m_fTwist) < tolerance)
 			return m_fTwist;
 		return yaw;
 	}
@@ -610,7 +648,7 @@ class CGS_TorsoTwistComponent : ScriptComponent
 		BFA_MechAimComponent aim = BFA_MechAimComponent.Cast(owner.FindComponent(BFA_MechAimComponent));
 
 		vector torsoMat[4];
-		Math3D.AnglesToMatrix(Vector(torsoYaw, 0, 0), torsoMat);
+		Math3D.AnglesToMatrix(Vector(torsoYaw, m_fHoverPitch, 0), torsoMat);
 		torsoMat[3] = m_vEffectivePivot - (torsoMat[0] * m_vEffectivePivot[0] + torsoMat[1] * m_vEffectivePivot[1] + torsoMat[2] * m_vEffectivePivot[2]);
 
 		for (int hp = 0; hp < m_aRootWeaponEntities.Count(); hp++)
@@ -693,7 +731,7 @@ class CGS_TorsoTwistComponent : ScriptComponent
 	{
 		// Rotation around the vertical axis through the pivot (mech space).
 		vector rot[4];
-		Math3D.AnglesToMatrix(Vector(twist, 0, 0), rot);
+		Math3D.AnglesToMatrix(Vector(twist, m_fHoverPitch, 0), rot);
 		rot[3] = m_vEffectivePivot - (rot[0] * m_vEffectivePivot[0] + rot[1] * m_vEffectivePivot[1] + rot[2] * m_vEffectivePivot[2]);
 
 		for (int i = 0; i < m_aSlotEntities.Count(); i++)
