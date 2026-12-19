@@ -108,7 +108,7 @@ class CGS_MechLegStatus
 					health = Math.Clamp(zone.GetHealth() / zone.GetMaxHealth(), 0, 1);
 				m_fWorstHealth = Math.Min(m_fWorstHealth, health);
 
-				if (zone.GetDamageState() == EDamageState.DESTROYED)
+				if (zone.IsDisabled())
 				{
 					m_iDestroyed++;
 					m_fSpeedLoss += zone.GetSpeedLoss();

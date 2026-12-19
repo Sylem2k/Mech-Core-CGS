@@ -158,6 +158,11 @@ modded class BFA_MechWeaponModuleComponent
 			if (type == EDamageType.EXPLOSIVE || type == EDamageType.INCENDIARY)
 				share = m_fCrewShareExplosive;
 
+			// A drivetrain hit transfers its hull share, without direct cockpit damage.
+			BFA_MechPartHitZone externalPart = BFA_MechPartHitZone.FindOn(hitEntity);
+			if (externalPart && externalPart.GetPartType() == BFA_EMechPart.LEG)
+				share = 0;
+
 			foreach (IEntity person : crew)
 			{
 				if (destroyed && m_bKillCrewOnDestroy)

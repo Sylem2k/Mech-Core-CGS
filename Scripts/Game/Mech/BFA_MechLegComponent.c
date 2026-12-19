@@ -158,7 +158,7 @@ class BFA_MechLegComponent : ScriptComponent
 			return;
 
 		float limp = 0;
-		if (zone.GetDamageState() == EDamageState.DESTROYED)
+		if (zone.IsDisabled())
 			limp = 1.0;
 		else if (zone.GetMaxHealth() > 0)
 			limp = Math.Clamp(1.0 - zone.GetHealth() / zone.GetMaxHealth(), 0, 1) * 0.6; // hurt: a lighter limp
@@ -312,7 +312,7 @@ class BFA_MechLegComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	//! Where this foot stands when idle: use the initial J3 rest marker if enabled;
 	//! otherwise retain the legacy leg-entity origin for existing mechs.
-	//! Foot Rest Offset still operates in mech-root directions.
+	//! Foot rest offsets follow the rotating lower body on hip-drive walkers.
 	protected vector GetFootHome()
 	{
 		vector home = GetOwner().GetOrigin();
@@ -325,6 +325,8 @@ class BFA_MechLegComponent : ScriptComponent
 		if (!body)
 			body = GetOwner().GetRootParent();
 
+		if (m_Pair && m_Pair.UsesHipGait())
+			body = GetOwner();
 		vector right = body.GetTransformAxis(0);
 		vector up = body.GetTransformAxis(1);
 		vector forward = body.GetTransformAxis(2);
@@ -385,14 +387,14 @@ class BFA_MechLegComponent : ScriptComponent
 		}
 
 		// Lead in the body's own directions: forward/back up to Max Foot Lead, sideways much less.
-		vector leadLocal = body.VectorToLocal(lead);
+		vector leadLocal = m_Pair.RotateHipFrame(body.VectorToLocal(lead), true);
 		leadLocal[0] = Math.Clamp(leadLocal[0], -Math.Max(m_fMaxSideLead, 0.0), Math.Max(m_fMaxSideLead, 0.0));
 		leadLocal[2] = Math.Clamp(leadLocal[2], -Math.Max(m_fMaxFootLead, 0.1), Math.Max(m_fMaxFootLead, 0.1));
 		leadLocal[1] = 0;
 
 		// Never cross over to the other leg's side.
-		vector targetLocal = body.CoordToLocal(target) + leadLocal;
-		vector restLocal = body.CoordToLocal(neutral);
+		vector targetLocal = m_Pair.RotateHipFrame(body.CoordToLocal(target), true) + leadLocal;
+		vector restLocal = m_Pair.RotateHipFrame(body.CoordToLocal(neutral), true);
 		float restSide = restLocal[0];
 		float minSide = Math.AbsFloat(restSide) * Math.Clamp(m_fNoCrossMargin, 0, 1);
 		if (restSide >= 0)
@@ -400,7 +402,7 @@ class BFA_MechLegComponent : ScriptComponent
 		else
 			targetLocal[0] = Math.Min(targetLocal[0], -minSide);
 
-		return TraceGroundFromPos(body.CoordToParent(targetLocal));
+		return TraceGroundFromPos(body.CoordToParent(m_Pair.RotateHipFrame(targetLocal)));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -421,7 +423,10 @@ class BFA_MechLegComponent : ScriptComponent
 		float s = Math.Clamp(legPhase / swingFraction, 0.0, 1.0);
 		float eased = s * s * (3.0 - 2.0 * s);
 		// Limp: a hurt leg barely lifts its foot (drags).
-		float arc = 4.0 * s * (1.0 - s) * m_fStepHeight * Math.Clamp(1.0 - 0.65 * m_fLimp, 0.15, 1.0);
+		float liftPhase = s;
+		if (m_Pair.UsesHipGait())
+			liftPhase = eased;
+		float arc = 4.0 * liftPhase * (1.0 - liftPhase) * m_fStepHeight * Math.Clamp(1.0 - 0.65 * m_fLimp, 0.15, 1.0);
 
 		m_vCurrentIK = vector.Lerp(m_vSwingFrom, m_vSwingTarget, eased);
 		m_vCurrentIK[1] = m_vCurrentIK[1] + arc;

@@ -246,6 +246,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 	protected int m_iWalkerHipDebugNextMs;
 	// Opt-in root/cockpit follow. Separate from the pilot input and from hip yaw.
 	protected float m_fWalkerHipRootTurnInput;
+	protected float m_fWalkerSteering;
 	float m_fVerticalVelocity;
 	protected bool m_bSupportFilterInitialized;
 	protected float m_fFilteredSupportY;
@@ -385,6 +386,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 	void SetPilot(IEntity pilot)
 	{
 		m_Pilot = pilot;
+	m_fWalkerSteering = 0;
 
 		if (pilot)
 			m_fBodyHeight = m_fBodyHeightPilot;
@@ -564,6 +566,27 @@ class BFA_MechMovementComponent : ScriptGameComponent
 	// Fleet repair locomotion interlock: operate on authored physical parts,
 	// not a second health pool. Only frames explicitly carrying the new repair
 	// registry opt in; the Titan boss (without it) remains untouched.
+	float CGS_DrivePartHealth(bool right)
+	{
+		// Track and hover frames bypass walker leg-pair initialization.
+		if (!m_SlotManager && GetOwner())
+			m_SlotManager = SlotManagerComponent.Cast(GetOwner().FindComponent(SlotManagerComponent));
+		if (!m_SlotManager) return 1;
+		string slotName = "Track_L1";
+		if (right) slotName = "Track_R1";
+		if (m_iLocomotionMode == 2)
+		{
+			slotName = "HoverPad_L1";
+			if (right) slotName = "HoverPad_R1";
+		}
+		EntitySlotInfo slot = m_SlotManager.GetSlotByName(slotName);
+		if (!slot) return 1;
+		BFA_MechPartHitZone part = BFA_MechPartHitZone.FindOn(slot.GetAttachedEntity());
+		if (!part || part.GetMaxHealth() <= 0) return 1;
+		if (part.IsDisabled()) return 0;
+		return Math.Clamp(part.GetHealth() / part.GetMaxHealth(), 0, 1);
+	}
+
 	protected bool CGS_IsTrackedDriveLocked()
 	{
 		IEntity owner = GetOwner();
@@ -606,7 +629,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		BFA_MechPartHitZone zone = BFA_MechPartHitZone.FindOn(slot.GetAttachedEntity());
 		// 1 internal HP is a 0% disabled part but can still be healed
 		// by the field wrench or Mech Bay instead of being deleted.
-		return zone && zone.GetHealth() <= 1.0;
+		return zone && zone.IsDisabled();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -614,7 +637,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 	// Common movement interlock: preserves the existing engine gate and also
 	// disables locomotion/steering if either installed locomotion part is at 0%.
 	// All effective input paths and ServerSetDriverInput already use this gate.
-	protected bool CGS_IsEngineDriveLocked()
+	bool CGS_IsEngineDriveLocked()
 	{
 		IEntity owner = GetOwner();
 		if (!owner)
@@ -1409,7 +1432,16 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		{
 			if (UsesIndependentWalkerHip())
 			{
-				TickIndependentHip(Math.Clamp(turnInput + strafeInput, -1.0, 1.0), timeSlice, owner);
+				// Integrate the same steering response for driver prediction and authority.
+				float requestedYaw = Math.Clamp(turnInput + strafeInput, -1.0, 1.0);
+				float steerResponse = 0.16;
+				if (requestedYaw * m_fWalkerSteering <= 0)
+					steerResponse = 0.085;
+				float blend = timeSlice / (steerResponse + timeSlice);
+				m_fWalkerSteering += (requestedYaw - m_fWalkerSteering) * blend;
+				if (!CGS_HasActiveMovementPilot() || CGS_IsEngineDriveLocked() || (requestedYaw == 0 && Math.AbsFloat(m_fWalkerSteering) < 0.005))
+					m_fWalkerSteering = 0;
+				TickIndependentHip(m_fWalkerSteering * 0.87, timeSlice, owner);
 				strafeInput = 0;
 				turnInput = 0;
 			}
@@ -1472,6 +1504,11 @@ class BFA_MechMovementComponent : ScriptGameComponent
 		BFA_MechExtension extension = BFA_MechExtension.Get();
 		bool sprinting = m_bCanSprint && GetEffectiveSprintInput() && extension.CanMechSprint(owner);
 		float speedScale = Math.Clamp(extension.GetMechSpeedScale(owner), 0.0, 2.0);
+		if (m_iLocomotionMode != 0 && owner.FindComponent(CGS_MechRepairComponent))
+		{
+			float loss = 2 - CGS_DrivePartHealth(false) - CGS_DrivePartHealth(true);
+			speedScale *= Math.Max(0.2, 1 - loss * 0.45);
+		}
 
 		vector localFwd = owner.GetTransformAxis(2);
 		if (UsesIndependentWalkerHip())
@@ -1637,6 +1674,13 @@ class BFA_MechMovementComponent : ScriptGameComponent
 			// released, that target does not slide back down to ground level.
 			targetY = targetY + Math.Max(m_fHoverClearance, 0.0);
 			float collective = GetEffectiveHoverCollectiveInput();
+			// A failed lift pod releases hold and settles without powered bobbing.
+			bool liftFailed = CGS_IsTrackedDriveLocked();
+			if (liftFailed)
+			{
+				m_bHoverAltitudeHoldActive = false;
+				targetY -= Math.Max(m_fHoverClearance, 0.0);
+			}
 			if (Math.AbsFloat(collective) > 0.05)
 			{
 				if (!m_bHoverAltitudeHoldActive)
@@ -1664,7 +1708,7 @@ class BFA_MechMovementComponent : ScriptGameComponent
 					targetY = m_fHoverAltitudeTargetY;
 			}
 
-			if (m_fHoverBob > 0 && GetGame() && GetGame().GetWorld())
+			if (!liftFailed && m_fHoverBob > 0 && GetGame() && GetGame().GetWorld())
 			{
 				float phase = GetGame().GetWorld().GetWorldTime() * 0.001 * Math.Max(m_fHoverBobHz, 0) * 2.0 * Math.PI;
 				targetY = targetY + Math.Sin(phase) * m_fHoverBob;
